@@ -25,6 +25,7 @@ private:
 
 protected:
     std::string componentName; // Component name
+    std::string componentPrefix; // Component prefix
     int ID = -1; // Component idx
 
 public:

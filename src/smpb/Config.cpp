@@ -3,27 +3,38 @@
 // Core class
 #include <smpb/Core.h>
 
+// Log
+#include <smpb/Log.h>
+
 #include <charconv>
 
 Config::Config(int argc, char *argv[]) : BaseComponent("Config") {
     // Constructor
-    std::clog << "Args:" << std::endl;
+    out::log(out::info, componentPrefix, "Args:");
     for (int i = 0; i < argc; i++){
-        std::clog << "\t" << std::to_string(i) << ": " << argv[i] << std::endl;
+        out::log(out::info, componentPrefix, "  ", i, ": ", argv[i]);
     }
 }
 
 int Config::init() {
+    out::log(out::trace, componentPrefix, "Test LOG");
+    out::log(out::debug, componentPrefix, "Test LOG");
+    out::log(out::info, componentPrefix, "Test LOG");
+    out::log(out::warning, componentPrefix, "Test LOG");
+    out::log(out::error, componentPrefix, "Test LOG");
+    out::log(out::fatal, componentPrefix, "Test LOG");
     auto config = readFile("files/core.config");
 
     switch (config.second) {
         case 0:
             break;
         case -ENOENT:
-            std::cerr << "Critical Error: Config::init, in readFile(\"core.config\"), file core.config not found!" << std::endl;
+            out::log(out::fatal, componentPrefix, "File core.config not found!");
+            return config.second;
             break;
         default:
-            std::cerr << "Unexcepted Critical Error: Config::init, in readFile(\"core.config\")!" << std::endl;
+            out::log(out::fatal, componentPrefix, "readFile(\"files/core.config\") return error code ", config.second);
+            return config.second;
             break;
     }
 
@@ -51,7 +62,6 @@ int Config::init() {
     }
 
     for (auto& command: commands) {
-        std::clog << getPrefix() << command.first << " " << command.second << " - ";
         if (command.first == "SET_TPS") {
             uint32_t tps = 0;
             const auto& s = command.second;
@@ -59,14 +69,13 @@ int Config::init() {
             auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), tps);
 
             if (ec != std::errc{} || ptr != s.data() + s.size() || Core_setTPS(tps) != 0) {
-                std::clog << "no valid value!";
+                out::log(out::error, componentPrefix, command.first, " ", command.second, " - ", "no valid value!");
             } else {
-                std::clog << "executed!";
+                out::log(out::info, componentPrefix, command.first, " ", command.second, " - ", "executed!");
             }
         } else {
-            std::clog << "unknow command!";
+                out::log(out::error, componentPrefix, command.first, " ", command.second, " - ", "unknow command!");
         }
-        std::clog << "\n";
     }
     return 0;
 }

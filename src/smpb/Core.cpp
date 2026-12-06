@@ -7,13 +7,14 @@
 // Class of base component
 #include <smpb/BaseComponent.h>
 
+// Log
+#include <smpb/Log.h>
+
 #include <csignal>
 #include <exception>
+#include <string_view>
 
-#define ANSI_RED "\033[31m"
-#define ANSI_GREEN "\033[32m"
-#define ANSI_YELLOW "\033[33m"
-#define ANSI_RST "\033[0m"
+inline constexpr std::string_view corePrefix = "[CORE] "; // Core prefix
 
 namespace {
 
@@ -49,9 +50,9 @@ int callComponent(const BaseComponent& component, const char* method, Function&&
     try {
         return function();
     } catch (const std::exception& e) {
-        std::cerr << "Critical Error in Core: " << component.getName() << "::" << method << " threw exception: " << e.what() << std::endl;
+        out::log(out::fatal, corePrefix, component.getName(), "::", method, " threw exception: ", e.what());
     } catch (...) {
-        std::cerr << "Critical Error in Core: " << component.getName() << "::" << method << " threw unknown exception" << std::endl;
+        out::log(out::fatal, corePrefix, component.getName(), "::", method, " threw unknown exception");
     }
     return -ENOTRECOVERABLE;
 }
@@ -98,7 +99,7 @@ bool Core::isDebugModeEnabled() const {
 void Core::appendComponent(std::unique_ptr<BaseComponent> component) {
     // Append Component
     if (!component) {
-        std::cerr << "Error in Core::appendComponent: component is nullptr" << std::endl;
+        out::log(out::error, corePrefix, "appendComponent error: component is nullptr");
         return;
     }
     componentsQueue.push_back(std::move(component));
@@ -127,6 +128,10 @@ int Core::findComponentIdxByPtr(const BaseComponent* component) const {
 
 int Core::processTask(std::unique_ptr<BaseTask> task) {
     // Process task
+    if (!task) {
+        out::log(out::error, corePrefix, "processTask error: task is nullptr");
+        return -EINVAL;
+    }
     int creatorIdx = task->getCreatorIdx();
     int workerIdx = task->getWorkerIdx();
     uint32_t taskIdx = task->getIdx();
@@ -135,12 +140,12 @@ int Core::processTask(std::unique_ptr<BaseTask> task) {
         BaseComponent& worker = *componentsList[workerIdx];
         int errorCode = callComponent(worker, "processTask", [&] { return worker.processTask(std::move(task)); });
         if (errorCode != 0){
-            std::cerr << "Error in Core::processTask: " << componentsList[workerIdx]->getName() << "::processTask return error code " << errorCode << ". Task from " << componentsList[creatorIdx]->getName() << " to " << componentsList[workerIdx]->getName() << " with idx " << taskIdx << std::endl;
+            out::log(out::error, corePrefix, componentsList[workerIdx]->getName(), "::processTask return error code ", errorCode, ". Task from ", componentsList[creatorIdx]->getName(), " to ", componentsList[workerIdx]->getName(), " with idx ", taskIdx);
             return errorCode;
         }
         return 0;
     }
-    std::cerr << "Error in Core::processTask: The creator Idx or worker Idx does not point to a component. Creator idx: " << creatorIdx << ". Worker idx: " << workerIdx << std::endl;
+    out::log(out::error, corePrefix, "processTask error: The creator Idx or worker Idx does not point to a component. Creator idx: ", creatorIdx, ". Worker idx: ", workerIdx);
     return -ENOENT;
 }
 
@@ -156,14 +161,14 @@ int Core::processComponentsQueue(){
             int errorCode1 = initialized->setCore(this);
 
             if (errorCode1 != 0) {
-                std::cerr << "Critical Error in Core::processComponentsQueue: " << initialized->getName() << "::setCore return error code " << std::to_string(errorCode1) << ", delete this component" << std::endl;
+                out::log(out::fatal, corePrefix, "processComponentsQueue fatal: ", initialized->getName(), "::setCore return error code ", errorCode1, ", delete this component!");
                 removeComponent(idx);
                 continue;
             }
 
             int errorCode2 = callComponent(*initialized, "init", [&] { return initialized->init(); });
             if (errorCode2 != 0) {
-                std::cerr << "Critical Error in Core::processComponentsQueue: " << initialized->getName() << "::init return error code " << std::to_string(errorCode2) << ", delete this component" << std::endl;
+                out::log(out::fatal, corePrefix, "processComponentsQueue fatal: ", initialized->getName(), "::init return error code ", errorCode2, ", delete this component!");
                 callComponent(*initialized, "death", [&] { initialized->death(); return 0; });
                 removeComponent(idx);
             }
@@ -222,7 +227,7 @@ int Core::tick(long long tickCounter){
         int errorCode = callComponent(component, "tick", [&] { return component.tick(tickCounter); });
 
         if (errorCode != 0) {
-            std::cerr << "Critical Error in Core::tick: " << component.getName() << "::tick return error code " << std::to_string(errorCode) << ", delete this component" << std::endl;
+            out::log(out::fatal, corePrefix, "Core::tick fatal: ", component.getName(), "::tick return error code ", errorCode, ", delete this component!");
             callComponent(component, "death", [&] { component.death(); return 0; });
             removeComponent(i);
         }
@@ -248,7 +253,7 @@ int Core::cycle(){
         int errorCode = tick(tickCounter);
 
         if (errorCode != 0) {
-            std::cerr << "Critical Error in Core::cycle: Core::tick return error code " << std::to_string(errorCode) << std::endl;
+            out::log(out::fatal, corePrefix, "Core::tick return error code ", errorCode, "!");
             return errorCode;
         }
 
@@ -257,10 +262,12 @@ int Core::cycle(){
         std::chrono::duration<double, std::milli> duration = end_time - start_time;
 
         if (debugModeEnabled) {
-            std::clog << std::format("Tick #{} end; Expected TPS: {}; Tick duration: {:.3f} ms, {:.3f} ticks (util: {:.3f}%)\n\n",
-                tickCounter, ticksPerSecond, duration.count(),
-                duration.count() * ticksPerSecond / 1000.0,
-                duration.count() / 1000.0 * ticksPerSecond * 100.0);
+            float maxTps =  1000.0f / duration.count();
+            out::log(out::debug, corePrefix, "Tick #", tickCounter, " end: ");
+            out::log(out::debug, corePrefix, "  Set TPS: ", ticksPerSecond);
+            out::log(out::debug, corePrefix, "  Max TPS (this tick): ", maxTps);
+            out::log(out::debug, corePrefix, "  Real TPS: ", std::min(static_cast<float>(ticksPerSecond), maxTps));
+            out::log(out::debug, corePrefix, "  Tick duration: ", duration.count(), " ms (util: ", duration.count() / 1000.0f * ticksPerSecond * 100.0, "%)\n");
         }
 
         tickCounter++;
@@ -279,7 +286,7 @@ int Core::cycle(){
                 long long skippedTicks = static_cast<long long>(skippedTicksAccumulator);
                 skippedTicksAccumulator -= skippedTicks;
 
-                std::cerr << ANSI_YELLOW << "Warning: " << skippedTicks << " ticks are being skipped. Performance issues!" << ANSI_RST << "\n";
+                out::log(out::warning, corePrefix, skippedTicks, " ticks are being skipped. Performance issues!");
             }
         }
 
@@ -288,10 +295,10 @@ int Core::cycle(){
 
     // Stopping
     int stopSignal = receivedSignal.load();
-    if (stopSignal != 0) std::clog << "Core received signal " << stopSignal << ", stopping" << std::endl;
+    if (stopSignal != 0) out::log(out::info, corePrefix, "Received signal ", stopSignal, ", stopping");
 
     destroyComponents();
     stopFlag = false;
-    std::clog << "Core is stop" << std::endl;
+    out::log(out::info, corePrefix, "Stopped");
     return 0;
 }

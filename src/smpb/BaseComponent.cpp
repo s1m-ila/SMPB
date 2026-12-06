@@ -6,9 +6,13 @@
 // Class of base task
 #include <smpb/BaseTask.h>
 
+// Log
+#include <smpb/Log.h>
+
 BaseComponent::BaseComponent(std::string name) : componentName(std::move(name)) {
     // Constructor
-    std::clog << "[" << componentName << "] " << "My constructor executed!\n";
+    componentPrefix = "[" + componentName + "] ";
+    out::log(out::info, componentPrefix, "My constructor executed!");
 }
 
 BaseComponent::~BaseComponent() = default; // Destructor
@@ -20,7 +24,7 @@ const std::string& BaseComponent::getName() const {
 
 std::string BaseComponent::getPrefix() const {
     // Get component prefix
-    return "[" + componentName + "] ";
+    return componentPrefix;
 }
 
 int BaseComponent::setCore(Core* t_core) {
@@ -84,23 +88,23 @@ int BaseComponent::sendTask(std::unique_ptr<BaseTask> task, int workerIdx) {
 }
 int BaseComponent::processTask(std::unique_ptr<BaseTask> task) {
     // Process task function
-    std::cerr << getPrefix() << "Error in " << componentName << "::processTask: This function has not been initialized." << std::endl ;
+    out::log(out::error, componentPrefix, "Function processTask has not been initialized.");
     return -ENOSYS;
 }
 
 int BaseComponent::init() {
     // Init function
-    if (Core_isDebugModeEnabled()) std::clog << getPrefix() << "I\'m init!\n";
+    if (Core_isDebugModeEnabled()) out::log(out::trace, componentPrefix, "I\'m init!");
     return 0;
 }
 
 int BaseComponent::tick(long long tickCounter) {
     // Tick function
-    if (Core_isDebugModeEnabled()) std::clog << getPrefix() << "I\'m tick!.\n";
+    if (Core_isDebugModeEnabled()) out::log(out::trace, componentPrefix, "I\'m tick!");
     return 0;
 }
 
 void BaseComponent::death() {
     // Death function
-    if (Core_isDebugModeEnabled()) std::clog << getPrefix() << "I\'m death!\n";
+    if (Core_isDebugModeEnabled()) out::log(out::trace, componentPrefix, "I\'m death!");
 }
