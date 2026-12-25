@@ -22,12 +22,14 @@ class BaseComponent
 {
 private:
     Core* core = nullptr;
-
+    bool localTpsEnabled = false;
+    uint32_t tps = 0; // Local component tps
+    uint64_t accumulator = 0; // Component accumulator for needTick()
+    uint32_t lastCoreTPS = 0; // Last observed core TPS for accumulator sync
 protected:
     std::string componentName; // Component name
     std::string componentPrefix; // Component prefix
     int ID = -1; // Component idx
-
 public:
     BaseComponent(std::string name); // Constructor
     virtual ~BaseComponent(); // Destructor
@@ -37,7 +39,8 @@ public:
     int setCore(Core* t_core); // Set core
 
     // Core api functions
-    int Core_setTPS(uint32_t tps); // Set core ticks per second
+    int Core_setTPS(uint32_t t_tps); // Set core ticks per second
+    int Core_setLocalTPS(uint32_t t_tps); // Set core ticks per second for this component
     int Core_setDebugModeEnabled(bool n_debugModeEnabled); // Set core debug mode enabled
     void Core_stop(); // Stop core
     uint32_t Core_getTPS() const; // Get core ticks per second
@@ -48,6 +51,17 @@ public:
     int sendTask(std::unique_ptr<BaseTask> task, const std::string& workerName); // Send task into core
     int sendTask(std::unique_ptr<BaseTask> task, int workerIdx); // Send task into core
     virtual int processTask(std::unique_ptr<BaseTask> task);
+
+    uint32_t getTPS() const {
+        // Get component TPS
+        return tps;
+    }
+    uint32_t getEffectiveTPS() const {
+        // Effective TPS registered in Core (0 = follow core base TPS)
+        return localTpsEnabled ? tps : 0;
+    }
+    int setLocalTpsEnable(bool t_localTpsEnabled); // Set local tps enabled
+    bool needTick(); // Calc - need tick component in this core tick?
 
     virtual int init(); // Init function
     virtual int tick(long long tickCounter); // Tick function

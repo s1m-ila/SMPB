@@ -9,6 +9,10 @@
 #include <vector>
 #include <algorithm>
 #include <atomic>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <unordered_map>
 
 // For delays between processing ticks
 #include <thread>
@@ -42,13 +46,41 @@ public:
     Core(const Core&) = delete;
     Core& operator=(const Core&) = delete;
 
-    int setTPS(uint32_t tps); // Set ticks per second
-    int setDebugModeEnabled(bool n_debugModeEnabled); // Set debug mode enabled
-    int stop(); // Stop work
-
-    uint32_t getTPS() const; // Get ticks per second
-    bool isDebugModeEnabled() const; // Is debug mode enabled?
-
+    int setTPS(uint32_t tps); // Set base ticks per second
+    int setLocalTPS(std::optional<uint32_t> new_tps, std::optional<uint32_t> old_tps); // Set ticks per second for one component
+    int setCurrentTPS(uint32_t tps) {
+        // Set ticks per second
+        if (tps > 0) {
+            currentTPS = tps;
+        } else {
+            currentTPS = baseTPS;
+        }
+        // Tick duration in milliseconds
+        target_duration = std::chrono::duration<double, std::milli>( (currentTPS > 0) ? (1000.0 / currentTPS) : 0.0 );
+        return 0;
+    }
+    int setDebugModeEnabled(bool n_debugModeEnabled) {
+        // Set debug mode enabled
+        debugModeEnabled = n_debugModeEnabled;
+        return 0;
+    }
+    int stop() {
+        // Stop work
+        stopFlag = true;
+        return 0;
+    }
+    uint32_t getTPS() const {
+        // Get base ticks per second
+        return baseTPS;
+    }
+    uint32_t getCurrentTPS() const {
+        // Get ticks per second
+        return currentTPS;
+    }
+    bool isDebugModeEnabled() const {
+        // Is debug mode enabled?
+        return debugModeEnabled;
+    }
     void appendComponent(std::unique_ptr<BaseComponent> component); // Append component
     int findComponentIdxByName(const std::string& name) const;
     int findComponentIdxByPtr(const BaseComponent* component) const;
@@ -62,7 +94,9 @@ private:
     void removeComponent(size_t idx);
     void destroyComponents();
 
-    uint32_t ticksPerSecond = 5; // Ticks per second (TPS)
+    const uint32_t maxTPS = std::numeric_limits<uint32_t>::max();
+    uint32_t baseTPS = 5; // Use, if currentTPS isn't valid
+    uint32_t currentTPS = 5; // Core TPS
     bool debugModeEnabled = false; // Debug mode for more information in console
     std::atomic<bool> stopFlag{false}; // Stop flag
 
@@ -71,9 +105,11 @@ private:
 
     double skippedTicksAccumulator = 0.0;
 
-    // Components list
-    std::vector<std::unique_ptr<BaseComponent>> componentsList;
-    std::vector<std::unique_ptr<BaseComponent>> componentsQueue;
+    // Components work
+    bool dirtyTpsLCM = false;
+    std::unordered_map<uint32_t, uint32_t> componentsTpsCount = {};
+    std::vector<std::unique_ptr<BaseComponent>> componentsList = {};
+    std::vector<std::unique_ptr<BaseComponent>> componentsQueue = {};
     size_t freeSlotsCount = 0;
     //std::vector<std::vector<std::unique_ptr<BaseTask>>> componentsTasksList;
 };

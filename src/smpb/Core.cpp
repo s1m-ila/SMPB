@@ -69,31 +69,37 @@ Core::~Core() {
 }
 
 int Core::setTPS(uint32_t tps) {
-    // Set ticks per second
-    ticksPerSecond = tps;
-    // Tick duration in milliseconds
-    target_duration = std::chrono::duration<double, std::milli>( (ticksPerSecond > 0) ? (1000.0 / ticksPerSecond) : 0.0 );
+    // Set base ticks per second
+    baseTPS = tps;
+    // If there are no active components, update currentTPS immediately;
+    // otherwise recalc if any component follows baseTPS (key 0).
+    if (componentsTpsCount.empty()) {
+        setCurrentTPS(baseTPS);
+        dirtyTpsLCM = false;
+    } else if (auto it = componentsTpsCount.find(0); it != componentsTpsCount.end() && it->second > 0) {
+        dirtyTpsLCM = true;
+    }
     return 0;
 }
-int Core::setDebugModeEnabled(bool n_debugModeEnabled) {
-    // Set debug mode enabled
-    debugModeEnabled = n_debugModeEnabled;
+int Core::setLocalTPS(std::optional<uint32_t> new_tps, std::optional<uint32_t> old_tps) {
+    // Set ticks per second for one component
+    if (new_tps == old_tps) return 0;
+    if (old_tps.has_value()) {
+        auto it = componentsTpsCount.find(*old_tps);
+        if (it != componentsTpsCount.end()) {
+            it->second--;
+            if (it->second == 0) {
+                componentsTpsCount.erase(it);
+                dirtyTpsLCM = true;
+            }
+        }
+    }
+    if (new_tps.has_value()) {
+        if (++componentsTpsCount[*new_tps] == 1) {
+            dirtyTpsLCM = true;
+        }
+    }
     return 0;
-}
-
-int Core::stop() {
-    // Stop work
-    stopFlag = true;
-    return 0;
-}
-
-uint32_t Core::getTPS() const {
-    // Get ticks per second
-    return ticksPerSecond;
-}
-bool Core::isDebugModeEnabled() const {
-    // Is debug mode enabled?
-    return debugModeEnabled;
 }
 
 void Core::appendComponent(std::unique_ptr<BaseComponent> component) {
@@ -102,7 +108,9 @@ void Core::appendComponent(std::unique_ptr<BaseComponent> component) {
         out::log(out::error, corePrefix, "appendComponent error: component is nullptr");
         return;
     }
+    const uint32_t effectiveTPS = component->getEffectiveTPS();
     componentsQueue.push_back(std::move(component));
+    setLocalTPS(effectiveTPS, std::nullopt);
 }
 
 int Core::findComponentIdxByName(const std::string& name) const {
@@ -194,6 +202,7 @@ size_t Core::placeComponent(std::unique_ptr<BaseComponent> component) {
 
 void Core::removeComponent(size_t idx) {
     if (idx >= componentsList.size() || !componentsList[idx]) return;
+    setLocalTPS(std::nullopt, componentsList[idx]->getEffectiveTPS());
     componentsList[idx].reset();
     freeSlotsCount++;
 }
@@ -212,6 +221,8 @@ void Core::destroyComponents() {
         std::vector<std::unique_ptr<BaseComponent>> pending = std::move(componentsQueue);
         componentsQueue.clear();
     }
+    dirtyTpsLCM = false;
+    componentsTpsCount.clear();
 }
 
 int Core::init(){
@@ -222,14 +233,17 @@ int Core::tick(long long tickCounter){
     processComponentsQueue();
 
     for (size_t i = 0; i < componentsList.size(); i++) {
-        if (!componentsList[i]) continue;
-        BaseComponent& component = *componentsList[i];
-        int errorCode = callComponent(component, "tick", [&] { return component.tick(tickCounter); });
+        BaseComponent* component = componentsList[i].get();
+        if (!component) continue;
 
-        if (errorCode != 0) {
-            out::log(out::fatal, corePrefix, "Core::tick fatal: ", component.getName(), "::tick return error code ", errorCode, ", delete this component!");
-            callComponent(component, "death", [&] { component.death(); return 0; });
-            removeComponent(i);
+        if (component->needTick()) {
+            int errorCode = callComponent(*component, "tick", [&] { return component->tick(tickCounter); });
+
+            if (errorCode != 0) {
+                out::log(out::fatal, corePrefix, "Core::tick fatal: ", component->getName(), "::tick return error code ", errorCode, ", delete this component!");
+                callComponent(*component, "death", [&] { component->death(); return 0; });
+                removeComponent(i);
+            }
         }
     }
 
@@ -250,6 +264,28 @@ int Core::cycle(){
     while (!stopFlag && receivedSignal.load() == 0){
         auto start_time = std::chrono::steady_clock::now();
 
+        // Update TPS
+        if (dirtyTpsLCM) [[unlikely]] {
+            uint64_t newMainTPS = 1;
+            bool hasActiveRate = false;
+            for (const auto& [rate, count] : componentsTpsCount) {
+                if (count == 0) continue;
+                uint32_t realRate = (rate == 0) ? baseTPS : rate;
+                if (realRate == 0) continue;
+                hasActiveRate = true;
+
+                uint64_t g = std::gcd<uint64_t>(newMainTPS, realRate);
+                uint64_t factor = realRate / g;
+                if (newMainTPS > maxTPS / factor) {
+                    newMainTPS = maxTPS;
+                    break;
+                }
+                newMainTPS *= factor;
+            }
+            setCurrentTPS(hasActiveRate ? static_cast<uint32_t>(newMainTPS) : baseTPS);
+            dirtyTpsLCM = false;
+        }
+
         int errorCode = tick(tickCounter);
 
         if (errorCode != 0) {
@@ -264,10 +300,11 @@ int Core::cycle(){
         if (debugModeEnabled) {
             float maxTps =  1000.0f / duration.count();
             out::log(out::debug, corePrefix, "Tick #", tickCounter, " end: ");
-            out::log(out::debug, corePrefix, "  Set TPS: ", ticksPerSecond);
+            out::log(out::debug, corePrefix, "  Base TPS: ", baseTPS);
+            out::log(out::debug, corePrefix, "  Current TPS: ", currentTPS);
             out::log(out::debug, corePrefix, "  Max TPS (this tick): ", maxTps);
-            out::log(out::debug, corePrefix, "  Real TPS: ", std::min(static_cast<float>(ticksPerSecond), maxTps));
-            out::log(out::debug, corePrefix, "  Tick duration: ", duration.count(), " ms (util: ", duration.count() / 1000.0f * ticksPerSecond * 100.0, "%)\n");
+            out::log(out::debug, corePrefix, "  Real TPS: ", std::min(static_cast<float>(currentTPS), maxTps));
+            out::log(out::debug, corePrefix, "  Tick duration: ", duration.count(), " ms (util: ", duration.count() / 1000.0f * currentTPS * 100.0, "%)\n");
         }
 
         tickCounter++;
@@ -277,9 +314,9 @@ int Core::cycle(){
         auto now_time = std::chrono::steady_clock::now();
         if (now_time >= next_tick_time) {
             std::chrono::duration<double, std::milli> lag = now_time - next_tick_time;
-            double passTicks = lag.count() * ticksPerSecond / 1000.0;
+            double passTicks = lag.count() * currentTPS / 1000.0;
 
-            next_tick_time += target_duration * passTicks;
+            next_tick_time = now_time;
 
             skippedTicksAccumulator += passTicks;
             if (skippedTicksAccumulator >= 1.0) {

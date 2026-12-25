@@ -17,12 +17,14 @@ Config::Config(int argc, char *argv[]) : BaseComponent("Config") {
 }
 
 int Config::init() {
-    out::log(out::trace, componentPrefix, "Test LOG");
-    out::log(out::debug, componentPrefix, "Test LOG");
-    out::log(out::info, componentPrefix, "Test LOG");
-    out::log(out::warning, componentPrefix, "Test LOG");
-    out::log(out::error, componentPrefix, "Test LOG");
-    out::log(out::fatal, componentPrefix, "Test LOG");
+    if (Core_isDebugModeEnabled()) {
+        out::log(out::trace, componentPrefix, "Test LOG");
+        out::log(out::debug, componentPrefix, "Test LOG");
+        out::log(out::info, componentPrefix, "Test LOG");
+        out::log(out::warning, componentPrefix, "Test LOG");
+        out::log(out::error, componentPrefix, "Test LOG");
+        out::log(out::fatal, componentPrefix, "Test LOG");
+    }
     auto config = readFile("files/core.config");
 
     switch (config.second) {
@@ -74,7 +76,7 @@ int Config::init() {
                 out::log(out::info, componentPrefix, command.first, " ", command.second, " - ", "executed!");
             }
         } else {
-                out::log(out::error, componentPrefix, command.first, " ", command.second, " - ", "unknow command!");
+            out::log(out::error, componentPrefix, command.first, " ", command.second, " - ", "unknown command!");
         }
     }
     return 0;

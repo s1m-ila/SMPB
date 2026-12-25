@@ -35,11 +35,42 @@ int BaseComponent::setCore(Core* t_core) {
 }
 
 // Core api functions
-int BaseComponent::Core_setTPS(uint32_t tps) {
+int BaseComponent::Core_setTPS(uint32_t t_tps) {
     // Set core ticks per second
     if (!core) return -ENOSYS;
-    return(core->setTPS(tps)); 
-} 
+    return(core->setTPS(t_tps)); 
+}
+int BaseComponent::Core_setLocalTPS(uint32_t t_tps) {
+    // Set core ticks per second for this component (0 = follow core base TPS)
+    if (!core) return -ENOSYS;
+    const uint32_t oldEffective = getEffectiveTPS();
+    const uint32_t newEffective = t_tps;
+    if (oldEffective == newEffective && tps == t_tps) return 0;
+
+    int res = core->setLocalTPS(newEffective, oldEffective);
+    if (res == 0) {
+        tps = t_tps;
+        localTpsEnabled = (t_tps > 0);
+        accumulator = 0;
+        lastCoreTPS = 0;
+    }
+    return res; 
+}
+int BaseComponent::setLocalTpsEnable(bool t_localTpsEnabled) {
+    // Set local tps enabled
+    if (localTpsEnabled == t_localTpsEnabled) return 0;
+    const uint32_t oldEffective = getEffectiveTPS();
+    const uint32_t newEffective = t_localTpsEnabled ? tps : 0;
+    if (core) {
+        int res = core->setLocalTPS(newEffective, oldEffective);
+        if (res != 0) return res;
+    }
+    localTpsEnabled = t_localTpsEnabled;
+    accumulator = 0;
+    lastCoreTPS = 0;
+    return 0;
+}
+
 int BaseComponent::Core_setDebugModeEnabled(bool n_debugModeEnabled) {
     // Set core debug mode enabled
     if (!core) return -ENOSYS;
@@ -90,6 +121,33 @@ int BaseComponent::processTask(std::unique_ptr<BaseTask> task) {
     // Process task function
     out::log(out::error, componentPrefix, "Function processTask has not been initialized.");
     return -ENOSYS;
+}
+bool BaseComponent::needTick() {
+    if (!core) {
+        out::log(out::error, componentPrefix, "[needTick] Component ptr to core == nullptr => can't tick");
+        return false;
+    }
+    const uint32_t coreTPS = core->getCurrentTPS();
+    const uint32_t localTps = localTpsEnabled ? tps : core->getTPS();
+
+    if (localTps == 0 || coreTPS == 0) return false;
+
+    if (lastCoreTPS != coreTPS) {
+        lastCoreTPS = coreTPS;
+        accumulator %= coreTPS;
+    }
+
+    if (localTps >= coreTPS) {
+        accumulator = 0;
+        return true;
+    }
+
+    accumulator += localTps;
+    if (accumulator >= coreTPS) {
+        accumulator -= coreTPS;
+        return true;
+    }
+    return false;
 }
 
 int BaseComponent::init() {
